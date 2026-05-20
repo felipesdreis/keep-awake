@@ -890,8 +890,11 @@ class KeepAwakeTimeTracker(tk.Tk):
         self.btn_export_csv = ttk.Button(top, text="Exportar CSV", command=self.export_selected_day_csv)
         self.btn_export_csv.pack(side="right", padx=10)
 
-        self.btn_delete_day = ttk.Button(top, text="Excluir dia", command=self.delete_selected_day)
+        self.btn_delete_day = ttk.Button(top, text="Excluir selecionados", command=self.delete_selected_day, state="disabled")
         self.btn_delete_day.pack(side="right", padx=10)
+
+        self.selected_days_label = ttk.Label(top, text="")
+        self.selected_days_label.pack(side="right", padx=(0, 6))
 
         content = ttk.Frame(log)
         content.pack(expand=True, fill="both", pady=(10, 0))
@@ -900,9 +903,10 @@ class KeepAwakeTimeTracker(tk.Tk):
         left.pack(side="left", fill="y", expand=False, padx=(0, 12))
 
         ttk.Label(left, text="Dias", style="Subtle.TLabel").pack(anchor="w")
-        self.days_list = tk.Listbox(left, width=14, height=20)
+        self.days_list = tk.Listbox(left, width=14, height=20, selectmode="extended")
         self.days_list.pack(fill="y", expand=True)
         self.days_list.bind("<<ListboxSelect>>", lambda e: self.on_day_selected())
+        self.days_list.bind("<<ListboxSelect>>", lambda e: self._on_days_selection_change(), add="+")
 
         right = ttk.Frame(content)
         right.pack(side="left", fill="both", expand=True)
@@ -1356,18 +1360,35 @@ class KeepAwakeTimeTracker(tk.Tk):
             self.store.delete_entry(day_key, idx)
             self.refresh_days_list(select_today=(day_key == date.today().isoformat()))
 
+    def _on_days_selection_change(self):
+        sel = self.days_list.curselection()
+        n = len(sel)
+        if n == 0:
+            self.selected_days_label.config(text="")
+            self.btn_delete_day.config(state="disabled")
+        elif n == 1:
+            self.selected_days_label.config(text="1 dia selecionado")
+            self.btn_delete_day.config(state="normal")
+        else:
+            self.selected_days_label.config(text=f"{n} dias selecionados")
+            self.btn_delete_day.config(state="normal")
+
     def delete_selected_day(self):
         sel = self.days_list.curselection()
         if not sel:
-            messagebox.showinfo("Info", "Selecione um dia para excluir.")
             return
 
-        day_key = self.days_list.get(sel[0])
-        if messagebox.askyesno(
-            "Excluir dia",
-            f"Tem certeza que deseja excluir TODO o registro do dia {day_key}?\n\nEssa ação não pode ser desfeita.",
-        ):
-            self.store.delete_day(day_key)
+        day_keys = [self.days_list.get(i) for i in sel]
+        n = len(day_keys)
+
+        if n == 1:
+            msg = f"Deseja excluir o dia {day_keys[0]}?\n\nEssa ação não pode ser desfeita."
+        else:
+            msg = f"Deseja excluir {n} dias selecionados?\n\nEssa ação não pode ser desfeita."
+
+        if messagebox.askyesno("Excluir dias", msg):
+            for day_key in day_keys:
+                self.store.delete_day(day_key)
             self.refresh_days_list(select_today=True)
 
     def export_selected_day_csv(self):
