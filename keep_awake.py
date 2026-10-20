@@ -17,6 +17,13 @@ ES_DISPLAY_REQUIRED = 0x00000002
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
+# Paleta escura: verde/vinho vêm de contrasting-palette-2.txt, o resto são neutros sólidos (Tk não tem alpha).
+UI = {
+    "bg": "#232323", "side": "#1b1b1b", "surface": "#2b2b2b", "field": "#1b1b1b",
+    "text": "#ffffff", "muted": "#b8b8b8", "line": "#454545", "off": "#8a8a8a", "hover": "#353535",
+    "ok": "#135000", "ok_deep": "#112e06", "danger": "#68131b", "danger_deep": "#4a0e14",
+}
+
 
 def set_execution_state(flags: int) -> int:
     prev = kernel32.SetThreadExecutionState(ctypes.c_uint(flags))
@@ -641,6 +648,29 @@ class SystemTrayIcon:
             self.app.after(0, self.app.on_close)
 
 
+class ToggleSwitch(tk.Canvas):
+    W, H = 40, 20
+
+    def __init__(self, parent, command, bg):
+        super().__init__(parent, width=self.W, height=self.H, bg=bg, highlightthickness=0, cursor="hand2")
+        self.on = False
+        self._draw()
+        self.bind("<Button-1>", lambda e: command(not self.on))
+
+    def set(self, on: bool):
+        self.on = on
+        self._draw()
+
+    def _draw(self):
+        self.delete("all")
+        if self.on:
+            track, border, knob, x = UI["ok"], UI["text"], UI["text"], 23
+        else:
+            track, border, knob, x = UI["field"], UI["off"], UI["off"], 3
+        self.create_rectangle(1, 1, self.W - 1, self.H - 1, fill=track, outline=border)
+        self.create_rectangle(x, 4, x + 12, 16, fill=knob, outline="")
+
+
 class KeepAwakeTimeTracker(tk.Tk):
     WATER_POPUP_AUTO_CLOSE_MS = 30 * 1000
 
@@ -698,73 +728,112 @@ class KeepAwakeTimeTracker(tk.Tk):
             pass
 
         self.option_add("*Font", ("Segoe UI", 10))
-        self.configure(bg="#f6f7fb")
+        self.configure(bg=UI["bg"])
 
-        style.configure("TFrame", background="#f6f7fb")
-        style.configure("TLabel", background="#f6f7fb")
-        style.configure("TLabelframe", background="#f6f7fb")
-        style.configure("TLabelframe.Label", background="#f6f7fb", font=("Segoe UI", 10, "bold"))
+        # widgets tk "puros" (Text, Listbox, lista do Combobox) não passam pelo ttk.Style
+        for key, value in {
+            "*Text.background": UI["field"], "*Text.foreground": UI["text"], "*Text.insertBackground": UI["text"],
+            "*Text.relief": "flat", "*Text.highlightThickness": 1,
+            "*Text.highlightBackground": UI["line"], "*Text.highlightColor": UI["text"],
+            "*Listbox.background": UI["surface"], "*Listbox.foreground": UI["text"], "*Listbox.relief": "flat",
+            "*Listbox.highlightThickness": 1, "*Listbox.highlightBackground": UI["line"],
+            "*Listbox.selectBackground": UI["text"], "*Listbox.selectForeground": UI["bg"],
+            "*TCombobox*Listbox.background": UI["field"], "*TCombobox*Listbox.foreground": UI["text"],
+            "*TCombobox*Listbox.selectBackground": UI["text"], "*TCombobox*Listbox.selectForeground": UI["bg"],
+        }.items():
+            self.option_add(key, value)
 
-        style.configure("Header.TLabel", font=("Segoe UI", 12, "bold"), foreground="#111", background="#f6f7fb")
-        style.configure("Subtle.TLabel", foreground="#555", background="#f6f7fb")
+        style.configure(
+            ".", background=UI["bg"], foreground=UI["text"], fieldbackground=UI["field"],
+            bordercolor=UI["line"], lightcolor=UI["line"], darkcolor=UI["line"],
+            troughcolor=UI["field"], focuscolor=UI["bg"], insertcolor=UI["text"],
+        )
+        style.configure("TLabelframe.Label", font=("Segoe UI", 10, "bold"))
+        style.configure("Header.TLabel", font=("Segoe UI", 12, "bold"))
+        style.configure("Subtle.TLabel", foreground=UI["muted"])
 
-        style.configure("TNotebook", padding=6)
-        style.configure("TNotebook.Tab", padding=(14, 8))
+        style.configure("TButton", background=UI["surface"], padding=(14, 6), relief="flat")
+        style.map("TButton", background=[("disabled", UI["bg"]), ("active", UI["hover"])], foreground=[("disabled", UI["off"])])
+        for name, base, deep in (("Primary", UI["ok"], UI["ok_deep"]), ("Danger", UI["danger"], UI["danger_deep"])):
+            style.configure(f"{name}.TButton", background=base)
+            style.map(f"{name}.TButton", background=[("disabled", UI["bg"]), ("active", deep)], foreground=[("disabled", UI["off"])])
 
-        style.configure("Treeview", rowheight=28, font=("Segoe UI", 10))
-        style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
+        for widget in ("TEntry", "TCombobox", "TSpinbox"):
+            style.configure(widget, padding=6)
+            style.map(
+                widget,
+                fieldbackground=[("disabled", UI["bg"])],
+                foreground=[("disabled", UI["off"])],
+                bordercolor=[("focus", UI["text"])],
+                lightcolor=[("focus", UI["text"])],
+            )
+        style.configure("TCombobox", arrowcolor=UI["text"], background=UI["surface"])
+
+        style.map("TCheckbutton", indicatorcolor=[("selected", UI["ok"]), ("!selected", UI["field"])])
+        style.configure(
+            "Seg.Toolbutton", padding=(18, 6), background=UI["surface"], foreground=UI["muted"],
+            bordercolor=UI["line"], relief="flat",
+        )
+        style.map(
+            "Seg.Toolbutton",
+            background=[("disabled", "selected", UI["off"]), ("selected", UI["text"]), ("active", UI["hover"])],
+            foreground=[("selected", UI["bg"])],
+        )
+
+        # abas escondidas: a navegação é a sidebar
+        style.layout("Plain.TNotebook.Tab", [])
+        style.configure("Plain.TNotebook", borderwidth=0, tabmargins=0, padding=0)
+
+        style.configure(
+            "Treeview", background=UI["surface"], fieldbackground=UI["surface"],
+            rowheight=28, font=("Segoe UI", 10),
+        )
+        style.map("Treeview", background=[("selected", UI["text"])], foreground=[("selected", UI["bg"])])
+        style.configure("Treeview.Heading", background=UI["side"], relief="flat", font=("Segoe UI", 10, "bold"))
+        style.map("Treeview.Heading", background=[("active", UI["hover"])])
+        for orient in ("Vertical", "Horizontal"):
+            style.configure(f"{orient}.TScrollbar", background=UI["surface"], arrowcolor=UI["text"])
 
     def _build_ui(self):
-        outer = ttk.Frame(self, padding=14)
-        outer.pack(expand=True, fill="both")
+        body = tk.Frame(self, bg=UI["bg"])
+        body.pack(expand=True, fill="both")
 
-        ttk.Label(outer, text="Keep Awake + Time Tracker", style="Header.TLabel").pack(anchor="w")
-        ttk.Label(
-            outer,
-            text="Timer (contagem regressiva ou cronômetro) + worklog diário (projeto/cliente) + export CSV.",
-            style="Subtle.TLabel",
-        ).pack(anchor="w", pady=(2, 12))
+        side = tk.Frame(body, bg=UI["side"], width=200)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Frame(body, bg=UI["line"], width=1).pack(side="left", fill="y")
 
-        nb = ttk.Notebook(outer)
+        tk.Label(side, text="Keep Awake", bg=UI["side"], fg=UI["text"], font=("Segoe UI", 12, "bold"), anchor="w").pack(
+            fill="x", padx=16, pady=(16, 14)
+        )
+        self._nav = {}
+        self._nav_current = "timer"
+        for key, text in (("timer", "Timer"), ("log", "Worklog"), ("report", "Relatório")):
+            self._add_nav_item(side, key, text)
+        self._add_nav_item(side, "settings", "⚙  Ajustes", bottom=True)
+        self._build_keepawake_card(side)
+
+        content = tk.Frame(body, bg=UI["bg"])
+        content.pack(side="left", expand=True, fill="both")
+
+        nb = ttk.Notebook(content, style="Plain.TNotebook")
         nb.pack(expand=True, fill="both")
         self.nb = nb
 
-        self.tab_home = ttk.Frame(nb)
         self.tab_timer = ttk.Frame(nb)
         self.tab_log = ttk.Frame(nb)
-
-        nb.add(self.tab_home, text="Home")
-        nb.add(self.tab_timer, text="Timer")
-        nb.add(self.tab_log, text="Worklog")
         self.tab_report = ttk.Frame(nb)
-        nb.add(self.tab_report, text="Relatório")
+        self.tab_home = ttk.Frame(nb)
+        for tab in (self.tab_timer, self.tab_log, self.tab_report, self.tab_home):
+            nb.add(tab)
+        self._tabs = {"timer": self.tab_timer, "log": self.tab_log, "report": self.tab_report, "settings": self.tab_home}
 
-        home = ttk.Frame(self.tab_home, padding=14)
+        home = ttk.Frame(self.tab_home, padding=28)
         home.pack(expand=True, fill="both")
-
-        ka_box = ttk.Labelframe(home, text="Keep Awake", padding=12)
-        ka_box.pack(fill="x")
-
-        self.status_var = tk.StringVar(value="DESATIVADO")
-        ttk.Label(ka_box, text="Status:", style="Subtle.TLabel").pack(anchor="w")
-        ttk.Label(ka_box, textvariable=self.status_var, font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(2, 10))
-
-        btns = ttk.Frame(ka_box)
-        btns.pack(anchor="w")
-        self.btn_on = ttk.Button(btns, text="Ativar", command=self.activate_keepawake)
-        self.btn_on.pack(side="left")
-        self.btn_off = ttk.Button(btns, text="Desativar", command=self.deactivate_keepawake, state="disabled")
-        self.btn_off.pack(side="left", padx=10)
-
-        tips = ttk.Labelframe(home, text="Dicas rápidas", padding=12)
-        tips.pack(fill="x", pady=(12, 0))
-        ttk.Label(tips, text="• Lembrete de água: a cada 30 minutos enquanto o app estiver aberto.", style="Subtle.TLabel").pack(anchor="w")
-        ttk.Label(tips, text="• Timer: modo regressivo alerta em vermelho ao finalizar.", style="Subtle.TLabel").pack(anchor="w")
-        ttk.Label(tips, text="• Cronômetro: conte o tempo sem duração planejada.", style="Subtle.TLabel").pack(anchor="w")
-        ttk.Label(tips, text="• Worklog: veja por dia, edite/exclua registros e exporte CSV.", style="Subtle.TLabel").pack(anchor="w")
+        tk.Label(home, text="Ajustes", bg=UI["bg"], fg=UI["text"], font=("Segoe UI", 20, "bold")).pack(anchor="w", pady=(0, 16))
 
         settings_box = ttk.Labelframe(home, text="Configurações", padding=12)
-        settings_box.pack(fill="x", pady=(12, 0))
+        settings_box.pack(fill="x")
 
         water_row = ttk.Frame(settings_box)
         water_row.pack(fill="x", anchor="w")
@@ -789,88 +858,7 @@ class KeepAwakeTimeTracker(tk.Tk):
             anchor="w", pady=(10, 0)
         )
 
-        timer = ttk.Frame(self.tab_timer, padding=14)
-        timer.pack(expand=True, fill="both")
-
-        form = ttk.Labelframe(timer, text="Nova atividade", padding=12)
-        form.pack(fill="x")
-
-        ttk.Label(form, text="Projeto/Cliente:").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=6)
-        self.project_entry = ttk.Combobox(form, state="normal")
-        self.project_entry.grid(row=0, column=1, sticky="ew", pady=6)
-        self.project_entry.bind("<KeyRelease>", self._on_project_key)
-        self._refresh_project_combobox()
-        ttk.Button(form, text="⚙", width=3, command=self._open_manage_projects).grid(row=0, column=2, padx=(4, 0))
-
-        ttk.Label(form, text="Atividade:").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=6)
-        self.activity_entry = ttk.Entry(form)
-        self.activity_entry.grid(row=1, column=1, sticky="ew", pady=6)
-
-        ttk.Label(form, text="Notas (opcional):").grid(row=2, column=0, sticky="nw", padx=(0, 10), pady=6)
-        self.notes_text = tk.Text(form, height=2, width=40, font=("Segoe UI", 10))
-        self.notes_text.grid(row=2, column=1, sticky="ew", pady=6)
-
-        mode_row = ttk.Frame(form)
-        mode_row.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Label(mode_row, text="Modo:").pack(side="left")
-        self.timer_mode_var = tk.StringVar(value=self.MODE_COUNTDOWN)
-        self.rb_countdown = ttk.Radiobutton(
-            mode_row,
-            text="Timer (com duração)",
-            variable=self.timer_mode_var,
-            value=self.MODE_COUNTDOWN,
-            command=self._on_mode_change,
-        )
-        self.rb_countdown.pack(side="left", padx=(10, 8))
-        self.rb_stopwatch = ttk.Radiobutton(
-            mode_row,
-            text="Cronômetro (sem duração)",
-            variable=self.timer_mode_var,
-            value=self.MODE_STOPWATCH,
-            command=self._on_mode_change,
-        )
-        self.rb_stopwatch.pack(side="left")
-
-        ttk.Label(form, text="Duração (min):").grid(row=4, column=0, sticky="w", padx=(0, 10), pady=6)
-        self.minutes_var = tk.StringVar(value="")
-        self.minutes_entry = ttk.Entry(form, width=10, textvariable=self.minutes_var)
-        self.minutes_entry.grid(row=4, column=1, sticky="w", pady=6)
-
-        form.columnconfigure(1, weight=1)
-
-        controls = ttk.Frame(timer)
-        controls.pack(fill="x", pady=(12, 10))
-
-        self.btn_start = ttk.Button(controls, text="Iniciar", command=self.start_timer)
-        self.btn_start.pack(side="left")
-
-        self.btn_stop = ttk.Button(controls, text="Parar e salvar", command=self.stop_and_save, state="disabled")
-        self.btn_stop.pack(side="left", padx=10)
-
-        self.btn_cancel = ttk.Button(controls, text="Cancelar", command=self.cancel_timer, state="disabled")
-        self.btn_cancel.pack(side="left")
-
-        status_box = ttk.Labelframe(timer, text="Status", padding=12)
-        status_box.pack(fill="both", expand=True)
-
-        self.timer_project_var = tk.StringVar(value="Projeto: —")
-        self.timer_activity_var = tk.StringVar(value="Atividade: —")
-        self.timer_mode_label_var = tk.StringVar(value="Modo: —")
-        self.timer_planned_var = tk.StringVar(value="Planejado: —")
-        self.timer_spent_var = tk.StringVar(value="Gasto: —")
-        self.timer_remaining_var = tk.StringVar(value="Restante: —")
-
-        ttk.Label(status_box, textvariable=self.timer_project_var, font=("Segoe UI", 11)).pack(anchor="w")
-        ttk.Label(status_box, textvariable=self.timer_activity_var, font=("Segoe UI", 11)).pack(anchor="w", pady=(2, 0))
-        ttk.Label(status_box, textvariable=self.timer_mode_label_var, style="Subtle.TLabel").pack(anchor="w", pady=(4, 0))
-        ttk.Separator(status_box).pack(fill="x", pady=10)
-
-        row = ttk.Frame(status_box)
-        row.pack(anchor="w")
-        ttk.Label(row, textvariable=self.timer_planned_var).pack(side="left")
-        ttk.Label(row, textvariable=self.timer_spent_var).pack(side="left", padx=20)
-
-        ttk.Label(status_box, textvariable=self.timer_remaining_var, font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(10, 0))
+        self._build_timer_tab()
 
         log = ttk.Frame(self.tab_log, padding=10)
         log.pack(expand=True, fill="both")
@@ -890,8 +878,11 @@ class KeepAwakeTimeTracker(tk.Tk):
         self.btn_export_csv = ttk.Button(top, text="Exportar CSV", command=self.export_selected_day_csv)
         self.btn_export_csv.pack(side="right", padx=10)
 
-        self.btn_delete_day = ttk.Button(top, text="Excluir dia", command=self.delete_selected_day)
+        self.btn_delete_day = ttk.Button(top, text="Excluir selecionados", command=self.delete_selected_day, state="disabled")
         self.btn_delete_day.pack(side="right", padx=10)
+
+        self.selected_days_label = ttk.Label(top, text="")
+        self.selected_days_label.pack(side="right", padx=(0, 6))
 
         content = ttk.Frame(log)
         content.pack(expand=True, fill="both", pady=(10, 0))
@@ -900,9 +891,10 @@ class KeepAwakeTimeTracker(tk.Tk):
         left.pack(side="left", fill="y", expand=False, padx=(0, 12))
 
         ttk.Label(left, text="Dias", style="Subtle.TLabel").pack(anchor="w")
-        self.days_list = tk.Listbox(left, width=14, height=20)
+        self.days_list = tk.Listbox(left, width=14, height=20, selectmode="extended")
         self.days_list.pack(fill="y", expand=True)
         self.days_list.bind("<<ListboxSelect>>", lambda e: self.on_day_selected())
+        self.days_list.bind("<<ListboxSelect>>", lambda e: self._on_days_selection_change(), add="+")
 
         right = ttk.Frame(content)
         right.pack(side="left", fill="both", expand=True)
@@ -938,6 +930,165 @@ class KeepAwakeTimeTracker(tk.Tk):
 
         self._build_report_tab()
         self._on_mode_change()
+        self._select_tab("timer")
+
+    def _add_nav_item(self, parent, key: str, text: str, bottom: bool = False):
+        row = tk.Frame(parent, bg=UI["side"])
+        row.pack(side="bottom" if bottom else "top", fill="x")
+        bar = tk.Frame(row, width=3, bg=UI["side"])
+        bar.pack(side="left", fill="y")
+        lbl = tk.Label(row, text=text, anchor="w", padx=13, pady=9, bg=UI["side"], fg=UI["muted"], cursor="hand2")
+        lbl.pack(side="left", fill="x", expand=True)
+        for w in (row, lbl):
+            w.bind("<Button-1>", lambda e, k=key: self._select_tab(k))
+            w.bind("<Enter>", lambda e, k=key: self._paint_nav(hover=k))
+            w.bind("<Leave>", lambda e: self._paint_nav())
+        self._nav[key] = (row, bar, lbl)
+
+    def _paint_nav(self, hover: str | None = None):
+        for key, (row, bar, lbl) in self._nav.items():
+            selected = key == self._nav_current
+            bg = UI["bg"] if selected else UI["hover"] if key == hover else UI["side"]
+            row.config(bg=bg)
+            lbl.config(bg=bg, fg=UI["text"] if selected else UI["muted"])
+            bar.config(bg=UI["text"] if selected else bg)
+
+    def _select_tab(self, key: str):
+        self._nav_current = key
+        self.nb.select(self._tabs[key])
+        self._paint_nav()
+
+    def _build_keepawake_card(self, parent):
+        card = tk.Frame(parent, bg=UI["surface"], highlightbackground=UI["line"], highlightthickness=1, padx=10, pady=10)
+        card.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
+        row = tk.Frame(card, bg=UI["surface"])
+        row.pack(fill="x")
+        txt = tk.Frame(row, bg=UI["surface"])
+        txt.pack(side="left")
+        title = tk.Label(txt, text="Manter ativo", bg=UI["surface"], fg=UI["text"], font=("Segoe UI", 10, "bold"))
+        title.pack(anchor="w")
+        self.ka_status_var = tk.StringVar(value="Desativado")
+        status = tk.Label(txt, textvariable=self.ka_status_var, bg=UI["surface"], fg=UI["muted"], font=("Segoe UI", 9))
+        status.pack(anchor="w")
+        self.ka_switch = ToggleSwitch(row, self._toggle_keepawake, bg=UI["surface"])
+        self.ka_switch.pack(side="right")
+        self._ka_card = card
+        self._ka_widgets = (card, row, txt, title, status, self.ka_switch)
+
+    def _toggle_keepawake(self, on: bool):
+        (self.activate_keepawake if on else self.deactivate_keepawake)()
+        self._refresh_keepawake_card()
+
+    def _refresh_keepawake_card(self):
+        on = self.active_keepawake
+        bg = UI["ok_deep"] if on else UI["surface"]
+        for w in self._ka_widgets:
+            w.config(bg=bg)
+        self._ka_card.config(highlightbackground=UI["ok"] if on else UI["line"])
+        self.ka_status_var.set("Tela não apaga" if on else "Desativado")
+        self.ka_switch.set(on)
+
+    @staticmethod
+    def _card(parent):
+        return tk.Frame(parent, bg=UI["surface"], highlightbackground=UI["line"], highlightthickness=1, padx=18, pady=18)
+
+    def _chip(self, parent, text: str, command):
+        chip = tk.Label(
+            parent, text=text, cursor="hand2", bg=UI["surface"], fg=UI["muted"],
+            highlightbackground=UI["line"], highlightthickness=1, padx=10, pady=2, font=("Segoe UI", 9),
+        )
+        chip.bind("<Button-1>", lambda e: command())
+        chip.bind("<Enter>", lambda e: chip.config(bg=UI["hover"], fg=UI["text"]))
+        chip.bind("<Leave>", lambda e: chip.config(bg=UI["surface"], fg=UI["muted"]))
+        chip.pack(side="left", padx=(0, 6))
+
+    def _pick_project(self, name: str):
+        if not self.timer_running:
+            self.project_entry.set(name)
+
+    def _build_timer_tab(self):
+        root = tk.Frame(self.tab_timer, bg=UI["bg"], padx=28, pady=22)
+        root.pack(expand=True, fill="both")
+        tk.Label(root, text="Timer", bg=UI["bg"], fg=UI["text"], font=("Segoe UI", 20, "bold")).pack(anchor="w", pady=(0, 16))
+
+        cols = tk.Frame(root, bg=UI["bg"])
+        cols.pack(expand=True, fill="both")
+        cols.columnconfigure(0, weight=10, uniform="timer")
+        cols.columnconfigure(1, weight=11, uniform="timer")
+
+        dial = self._card(cols)
+        dial.grid(row=0, column=0, sticky="new", padx=(0, 8))
+        form = self._card(cols)
+        form.grid(row=0, column=1, sticky="new", padx=(8, 0))
+
+        # anel: trilho + arco (create_arc não tem antialiasing no Windows)
+        c = tk.Canvas(dial, width=220, height=220, bg=UI["surface"], highlightthickness=0)
+        c.pack(pady=(6, 0))
+        box = (14, 14, 206, 206)
+        c.create_arc(*box, start=90, extent=-359.99, style="arc", width=14, outline=UI["field"])
+        self._dial_arc = c.create_arc(*box, start=90, extent=0, style="arc", width=14, outline=UI["text"])
+        self._dial_time = c.create_text(110, 104, text="00:00", fill=UI["text"], font=("Segoe UI Light", 32))
+        self._dial_caption = c.create_text(110, 142, text="pronto para iniciar", fill=UI["muted"], font=("Segoe UI", 9))
+        self._dial = c
+
+        self.timer_project_var = tk.StringVar(value="Nenhum timer ativo")
+        self.timer_activity_var = tk.StringVar(value="")
+        tk.Label(dial, textvariable=self.timer_project_var, bg=UI["surface"], fg=UI["text"],
+                 font=("Segoe UI", 12, "bold"), wraplength=280).pack(pady=(14, 0))
+        tk.Label(dial, textvariable=self.timer_activity_var, bg=UI["surface"], fg=UI["muted"], wraplength=280).pack()
+
+        controls = tk.Frame(dial, bg=UI["surface"])
+        controls.pack(pady=(18, 4))
+        self.btn_start = ttk.Button(controls, text="Iniciar", style="Primary.TButton", command=self.start_timer)
+        self.btn_stop = ttk.Button(controls, text="Parar e salvar", style="Primary.TButton", command=self.stop_and_save, state="disabled")
+        self.btn_cancel = ttk.Button(controls, text="Cancelar", style="Danger.TButton", command=self.cancel_timer, state="disabled")
+        for btn in (self.btn_start, self.btn_stop, self.btn_cancel):
+            btn.pack(side="left", padx=4)
+
+        def field(label: str):
+            tk.Label(form, text=label, bg=UI["surface"], fg=UI["muted"], font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(0, 4))
+
+        field("Projeto/Cliente")
+        self.project_entry = ttk.Combobox(form, state="normal")
+        self.project_entry.pack(fill="x")
+        self.project_entry.bind("<KeyRelease>", self._on_project_key)
+        self._chips = tk.Frame(form, bg=UI["surface"])
+        self._chips.pack(fill="x", pady=(6, 14))
+        self._refresh_project_combobox()
+
+        field("Atividade")
+        self.activity_entry = ttk.Entry(form)
+        self.activity_entry.pack(fill="x", pady=(0, 14))
+
+        field("Notas (opcional)")
+        self.notes_text = tk.Text(form, height=3, width=40, font=("Segoe UI", 10))
+        self.notes_text.pack(fill="x", pady=(0, 14))
+
+        field("Modo")
+        seg = tk.Frame(form, bg=UI["surface"])
+        seg.pack(anchor="w", pady=(0, 14))
+        self.timer_mode_var = tk.StringVar(value=self.MODE_COUNTDOWN)
+        self.rb_countdown = ttk.Radiobutton(
+            seg, text="Timer", style="Seg.Toolbutton", variable=self.timer_mode_var,
+            value=self.MODE_COUNTDOWN, command=self._on_mode_change,
+        )
+        self.rb_stopwatch = ttk.Radiobutton(
+            seg, text="Cronômetro", style="Seg.Toolbutton", variable=self.timer_mode_var,
+            value=self.MODE_STOPWATCH, command=self._on_mode_change,
+        )
+        self.rb_countdown.pack(side="left")
+        self.rb_stopwatch.pack(side="left")
+
+        field("Duração (min)")
+        self.minutes_var = tk.StringVar(value="")
+        self.minutes_entry = ttk.Entry(form, width=10, textvariable=self.minutes_var)
+        self.minutes_entry.pack(anchor="w")
+
+    def _set_dial(self, text: str, fraction: float, caption: str | None = None):
+        self._dial.itemconfig(self._dial_time, text=text)
+        if caption is not None:
+            self._dial.itemconfig(self._dial_caption, text=caption)
+        self._dial.itemconfig(self._dial_arc, extent=-359.99 * max(0.0, min(1.0, fraction)))
 
     def _on_mode_change(self):
         if self.timer_running:
@@ -951,6 +1102,12 @@ class KeepAwakeTimeTracker(tk.Tk):
 
     def _refresh_project_combobox(self):
         self.project_entry.configure(values=sorted(self.project_store.projects, key=str.lower))
+        for w in self._chips.winfo_children():
+            w.destroy()
+        for name in reversed(self.project_store.projects[-3:]):
+            label = name if len(name) <= 14 else name[:13] + "…"
+            self._chip(self._chips, label, lambda n=name: self._pick_project(n))
+        self._chip(self._chips, "Gerenciar…", self._open_manage_projects)
 
     def _on_project_key(self, event=None):
         typed = self.project_entry.get().lower()
@@ -968,9 +1125,6 @@ class KeepAwakeTimeTracker(tk.Tk):
         try:
             set_execution_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
             self.active_keepawake = True
-            self.status_var.set("ATIVADO (não bloqueia / não apaga tela)")
-            self.btn_on.config(state="disabled")
-            self.btn_off.config(state="normal")
         except Exception as e:
             messagebox.showerror("Erro", str(e))
 
@@ -978,9 +1132,6 @@ class KeepAwakeTimeTracker(tk.Tk):
         try:
             set_execution_state(ES_CONTINUOUS)
             self.active_keepawake = False
-            self.status_var.set("DESATIVADO")
-            self.btn_on.config(state="normal")
-            self.btn_off.config(state="disabled")
         except Exception as e:
             messagebox.showerror("Erro", str(e))
 
@@ -1078,18 +1229,13 @@ class KeepAwakeTimeTracker(tk.Tk):
         self._update_worklog_tab_indicator()
         self._cancel_tick()
 
-        self.timer_project_var.set(f"Projeto: {project}")
-        self.timer_activity_var.set(f"Atividade: {activity}")
-        self.timer_mode_label_var.set("Modo: Cronômetro" if mode == self.MODE_STOPWATCH else "Modo: Timer (regressivo)")
+        self.timer_project_var.set(project)
+        self.timer_activity_var.set(activity)
 
         if mode == self.MODE_STOPWATCH:
-            self.timer_planned_var.set("Planejado: —")
-            self.timer_spent_var.set("Gasto: 00:00")
-            self.timer_remaining_var.set("Cronômetro: 00:00")
+            self._set_dial("00:00", 1.0, "cronômetro")
         else:
-            self.timer_planned_var.set(f"Planejado: {planned_seconds // 60} min")
-            self.timer_spent_var.set("Gasto: 00:00")
-            self.timer_remaining_var.set(f"Restante: {seconds_to_hhmmss(planned_seconds)}")
+            self._set_dial(seconds_to_hhmmss(planned_seconds), 1.0, f"restantes de {planned_seconds // 60} min")
 
         self.btn_start.config(state="disabled")
         self.btn_stop.config(state="normal")
@@ -1117,14 +1263,12 @@ class KeepAwakeTimeTracker(tk.Tk):
         mode = self.timer_mode_var.get()
 
         if mode == self.MODE_STOPWATCH:
-            self.timer_spent_var.set(f"Gasto: {seconds_to_hhmmss(elapsed)}")
-            self.timer_remaining_var.set(f"Cronômetro: {seconds_to_hhmmss(elapsed)}")
+            self._set_dial(seconds_to_hhmmss(elapsed), 1.0)
             self._schedule_next_tick()
             return
 
         remaining = max(0, self.timer_planned_seconds - elapsed)
-        self.timer_spent_var.set(f"Gasto: {seconds_to_hhmmss(elapsed)}")
-        self.timer_remaining_var.set(f"Restante: {seconds_to_hhmmss(remaining)}")
+        self._set_dial(seconds_to_hhmmss(remaining), remaining / self.timer_planned_seconds)
 
         if remaining <= 0:
             self._timer_finished()
@@ -1211,12 +1355,9 @@ class KeepAwakeTimeTracker(tk.Tk):
         self._timer_start_monotonic = None
         self._timer_target_monotonic = None
 
-        self.timer_project_var.set("Projeto: —")
-        self.timer_activity_var.set("Atividade: —")
-        self.timer_mode_label_var.set("Modo: —")
-        self.timer_planned_var.set("Planejado: —")
-        self.timer_spent_var.set("Gasto: —")
-        self.timer_remaining_var.set("Restante: —")
+        self.timer_project_var.set("Nenhum timer ativo")
+        self.timer_activity_var.set("")
+        self._set_dial("00:00", 0.0, "pronto para iniciar")
 
         self._on_mode_change()
 
@@ -1356,18 +1497,35 @@ class KeepAwakeTimeTracker(tk.Tk):
             self.store.delete_entry(day_key, idx)
             self.refresh_days_list(select_today=(day_key == date.today().isoformat()))
 
+    def _on_days_selection_change(self):
+        sel = self.days_list.curselection()
+        n = len(sel)
+        if n == 0:
+            self.selected_days_label.config(text="")
+            self.btn_delete_day.config(state="disabled")
+        elif n == 1:
+            self.selected_days_label.config(text="1 dia selecionado")
+            self.btn_delete_day.config(state="normal")
+        else:
+            self.selected_days_label.config(text=f"{n} dias selecionados")
+            self.btn_delete_day.config(state="normal")
+
     def delete_selected_day(self):
         sel = self.days_list.curselection()
         if not sel:
-            messagebox.showinfo("Info", "Selecione um dia para excluir.")
             return
 
-        day_key = self.days_list.get(sel[0])
-        if messagebox.askyesno(
-            "Excluir dia",
-            f"Tem certeza que deseja excluir TODO o registro do dia {day_key}?\n\nEssa ação não pode ser desfeita.",
-        ):
-            self.store.delete_day(day_key)
+        day_keys = [self.days_list.get(i) for i in sel]
+        n = len(day_keys)
+
+        if n == 1:
+            msg = f"Deseja excluir o dia {day_keys[0]}?\n\nEssa ação não pode ser desfeita."
+        else:
+            msg = f"Deseja excluir {n} dias selecionados?\n\nEssa ação não pode ser desfeita."
+
+        if messagebox.askyesno("Excluir dias", msg):
+            for day_key in day_keys:
+                self.store.delete_day(day_key)
             self.refresh_days_list(select_today=True)
 
     def export_selected_day_csv(self):
@@ -1425,7 +1583,7 @@ class KeepAwakeTimeTracker(tk.Tk):
 
     def _update_worklog_tab_indicator(self):
         text = "Worklog ⏱" if self.timer_running else "Worklog"
-        self.nb.tab(self.tab_log, text=text)
+        self._nav["log"][2].config(text=text)
         if self.tray:
             try:
                 tooltip = "⏱ Timer ativo — Keep Awake" if self.timer_running else "Keep Awake + Time Tracker"
@@ -1549,7 +1707,7 @@ class KeepAwakeTimeTracker(tk.Tk):
         chart_frame = ttk.Labelframe(report, text="Gráfico de horas", padding=8)
         chart_frame.pack(fill="both", expand=True, pady=(10, 0))
 
-        self.report_canvas = tk.Canvas(chart_frame, background="#f6f7fb", height=200)
+        self.report_canvas = tk.Canvas(chart_frame, background=UI["bg"], highlightthickness=0, height=200)
         self.report_canvas.pack(fill="both", expand=True)
         self.report_canvas.bind("<Configure>", self._on_report_canvas_resize)
 
@@ -1626,7 +1784,7 @@ class KeepAwakeTimeTracker(tk.Tk):
 
         if not data:
             canvas.create_text(cw // 2, ch // 2, text="Sem dados para o período selecionado",
-                               fill="#999", font=("Segoe UI", 11))
+                               fill=UI["muted"], font=("Segoe UI", 11))
             return
 
         margin_left = 60
@@ -1651,7 +1809,7 @@ class KeepAwakeTimeTracker(tk.Tk):
             y = margin_top + plot_h - int(frac * plot_h)
             canvas.create_line(margin_left - 4, y, margin_left, y, fill="#aaa")
             canvas.create_text(margin_left - 6, y, text=label, anchor="e",
-                               font=("Segoe UI", 8), fill="#666")
+                               font=("Segoe UI", 8), fill=UI["muted"])
 
         # X axis line
         canvas.create_line(margin_left, margin_top + plot_h, margin_left + plot_w, margin_top + plot_h,
@@ -1671,12 +1829,12 @@ class KeepAwakeTimeTracker(tk.Tk):
 
             # Value label on top of bar
             canvas.create_text((x0 + x1) // 2, y0 - 4, text=seconds_to_hours_str(secs),
-                                font=("Segoe UI", 8), fill="#444", anchor="s")
+                                font=("Segoe UI", 8), fill=UI["text"], anchor="s")
 
             # Project label (truncated)
             short_name = proj[:10] + "…" if len(proj) > 10 else proj
             canvas.create_text((x0 + x1) // 2, y1 + 6, text=short_name,
-                                font=("Segoe UI", 8), fill="#444", anchor="n", angle=0)
+                                font=("Segoe UI", 8), fill=UI["text"], anchor="n", angle=0)
 
     def on_close(self):
         try:
