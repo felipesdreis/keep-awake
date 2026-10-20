@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Keep Awake — Mockup Tkinter</title>
+<!--
+  Restrições deliberadas (tudo aqui é reproduzível com tk.Frame / tk.Label / tk.Canvas):
+  - cantos retos, borda de 1px (Canvas do Tk não tem antialiasing)
+  - cores sólidas: sem gradiente, sombra, blur ou transparência
+  - sem transições: troca de estado é instantânea (hover = <Enter>/<Leave>)
+  - sem emoji colorido: só texto e glifos da Segoe UI Symbol
+  - fonte Segoe UI (já usada no app)
+  - sem placeholder (Entry do Tk não tem)
+  - paleta escura: fundo #232323, ações em verde/vinho de contrasting-palette-2.txt; neutros são cinzas sólidos
+    (Tk não tem alpha)
+-->
+<style>
+:root{
+  /* contrasting-palette-2.txt: #040944 #000868 #68131b #135000 #112e06 + #ffffff */
+  --bg:#232323;        /* fundo da janela (neutro, no lugar do azul) */
+  --side:#1b1b1b;      /* sidebar */
+  --surface:#2b2b2b;   /* cards */
+  --field:#1b1b1b;     /* campos de entrada e trilho do anel */
+  --text:#fff; --muted:#b8b8b8; --line:#454545; --off:#8a8a8a;
+  --accent:#fff; --on-accent:#232323; --accent-bg:#3a3a3a; /* seleção/toggle ativo = inverso */
+  --hover:#353535;
+  --ok:#135000; --ok-deep:#112e06; --danger:#68131b;
+  --font:"Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;border-radius:0}
+body{font:14px/1.4 var(--font);color:var(--text);background:#000;min-height:100vh;display:grid;place-items:center;padding:24px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:1px dotted var(--text);outline-offset:-4px}
+
+.window{width:min(1080px,100%);height:650px;background:var(--bg);border:1px solid #000;display:flex;flex-direction:column}
+.title{height:32px;background:var(--bg);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;padding-left:12px;font-size:12px}
+.title span:last-child{letter-spacing:18px;padding-right:6px;color:var(--muted)}
+.body{flex:1;display:grid;grid-template-columns:200px 1fr;min-height:0;position:relative}
+
+aside{background:var(--side);border-right:1px solid var(--line);padding:14px 0;display:flex;flex-direction:column}
+.brand{padding:0 16px 14px;font-weight:700;font-size:15px}
+.nav{display:block;width:100%;text-align:left;padding:10px 16px;color:var(--muted);border-left:3px solid transparent}
+.nav:hover{background:var(--hover)}
+.nav[aria-selected=true]{background:var(--bg);color:var(--text);border-left-color:var(--accent);font-weight:600}
+.spacer{flex:1}
+
+/* Keep Awake: Frame com borda + Canvas como interruptor retangular */
+.ka{margin:0 12px 10px;background:var(--surface);border:1px solid var(--line);padding:10px}
+.ka-row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ka small{display:block;color:var(--muted);font-size:12px}
+.ka b.s{display:block;font-size:13px}
+.ka.on{background:var(--ok-deep);border-color:var(--ok)}
+.switch{width:40px;height:20px;border:1px solid var(--off);background:var(--field);position:relative;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:12px;height:12px;background:var(--off)}
+.switch[aria-checked=true]{background:var(--ok);border-color:#fff}
+.switch[aria-checked=true]::after{left:23px;background:#fff}
+.sq{display:inline-block;width:8px;height:8px;background:var(--off);margin-right:6px}
+.ka.on .sq{background:#fff}
+
+main{overflow:auto;padding:22px 28px;position:relative}
+h1{font-size:22px;font-weight:600;line-height:1.2}
+.sub{color:var(--muted)}
+section[hidden]{display:none}
+.head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:18px;gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);padding:18px}
+
+/* ---- Timer ---- */
+.timer-grid{display:grid;grid-template-columns:1fr 1.1fr;gap:16px;align-items:start}
+.dial{display:grid;place-items:center;padding:24px 16px 20px}
+/* Canvas: create_arc(style="arc", width=14) sobre create_oval em cor de trilho */
+.ring{--p:.62;width:220px;height:220px;border-radius:50%!important;display:grid;place-items:center;position:relative;background:conic-gradient(#fff calc(var(--p)*360deg),var(--field) 0)}
+.ring::before{content:"";position:absolute;inset:14px;border-radius:50%!important;background:var(--surface)}
+.ring>div{position:relative;text-align:center}
+.time{font-size:44px;font-weight:300;font-variant-numeric:tabular-nums;line-height:1}
+.ring small{color:var(--muted);display:block;margin-top:6px}
+.ctx{margin-top:16px;text-align:center}.ctx b{display:block;font-size:15px}.ctx span{color:var(--muted)}
+.actions{display:flex;gap:8px;margin-top:18px}
+.btn{padding:8px 18px;border:1px solid var(--line);background:var(--surface)}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--ok);border-color:#fff;color:#fff}
+.btn.primary:hover{background:var(--ok-deep)}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.btn.danger:hover{background:#4a0e14}
+.btn:disabled{color:var(--off);border-color:var(--line);cursor:default;background:var(--surface)}
+
+label{display:block;font-size:12px;color:var(--muted);margin:0 0 4px}
+.field{margin-bottom:14px}
+input,textarea{width:100%;font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);padding:7px 8px;resize:none}
+input:focus,textarea:focus{outline:none;border-color:#fff;box-shadow:inset 0 0 0 1px #fff}
+/* segmentado = dois Labels lado a lado */
+.seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;border:1px solid var(--line)}
+.seg button{padding:6px 18px;color:var(--muted)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button:hover{background:var(--hover)}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+.chips{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.chip{padding:2px 10px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+.chip:hover{background:var(--accent-bg);color:var(--text)}
+
+/* ---- Worklog ---- */
+.log-grid{display:grid;grid-template-columns:180px 1fr;gap:16px}
+.days{padding:0;max-height:460px;overflow:auto}
+.day{display:flex;align-items:center;gap:8px;padding:9px 10px;text-align:left;width:100%;border-bottom:1px solid var(--line)}
+.day:hover{background:var(--hover)}
+.day[aria-current=true]{background:var(--accent-bg)}
+.day .d{flex:1}.day .d b{display:block;font-weight:600}.day .d span{font-size:12px;color:var(--muted)}
+.check{width:14px;height:14px;border:1px solid var(--off);flex:none;display:none;place-items:center;font-size:11px;line-height:1;color:var(--on-accent)}
+.selecting .check{display:grid}
+.day[aria-selected=true] .check{background:var(--accent);border-color:var(--accent)}
+.day[aria-selected=true] .check::after{content:"✓"}
+.summary{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+.summary .big{font-size:28px;font-weight:600}
+/* barra empilhada = create_rectangle em sequência */
+.bar{display:flex;height:12px;margin-bottom:8px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:12px}
+.legend i{display:inline-block;width:8px;height:8px;margin-right:6px}
+.row{display:grid;grid-template-columns:4px 1fr auto auto;gap:12px;align-items:center;padding:10px 6px;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row:hover{background:var(--hover)}
+.row .stripe{height:30px}
+.row b{display:block;font-weight:600}.row span{color:var(--muted);font-size:12px}
+.row .t{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.row .t small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.row .more{color:var(--muted);padding:2px 8px;visibility:hidden}
+.row:hover .more{visibility:visible}
+
+/* barra de seleção: Frame fixo no rodapé (pack/pack_forget), sem animação */
+.selbar{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line);padding:10px 28px;display:none;align-items:center;gap:12px}
+.selbar.show{display:flex}
+.selbar #selCount{flex:1}
+
+/* ---- Relatório ---- */
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
+.kpis .card{padding:14px}.kpis b{font-size:22px;font-weight:600;display:block}.kpis span{color:var(--muted);font-size:12px}
+.chart{display:flex;align-items:flex-end;gap:10px;height:210px;border-bottom:1px solid var(--line)}
+.col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;gap:4px;font-size:11px;color:var(--muted)}
+.col div{width:100%;max-width:48px;background:var(--accent)}
+.col.hi div{background:#fff;outline:2px solid var(--ok)}
+.col div{background:var(--off)}
+
+/* ---- Ajustes: Toplevel modal (grab_set), sem scrim ---- */
+.sheet{display:none;position:absolute;left:50%;top:50%;width:360px;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--text);padding:20px}
+.open .sheet{display:block}
+.open main,.open aside{pointer-events:none}
+.set{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line);gap:12px}
+.set input{width:64px;text-align:center}
+.note{max-width:1080px;margin:10px auto 0;color:#fff;font-size:12px;text-align:center}
+@media (max-width:860px){.body{grid-template-columns:1fr}.timer-grid,.log-grid{grid-template-columns:1fr}.window{height:auto}}
+</style>
+</head>
+<body>
+<div>
+<div class="window" id="win">
+  <div class="title"><span>Keep Awake + Time Tracker</span><span>–□✕</span></div>
+  <div class="body">
+    <aside>
+      <div class="brand">Keep Awake</div>
+      <button class="nav" role="tab" aria-selected="true" data-v="timer">Timer</button>
+      <button class="nav" role="tab" aria-selected="false" data-v="log">Worklog</button>
+      <button class="nav" role="tab" aria-selected="false" data-v="report">Relatório</button>
+      <div class="spacer"></div>
+      <div class="ka on" id="ka">
+        <div class="ka-row">
+          <div><b class="s">Manter ativo</b><small><span class="sq"></span><span id="kaTxt">Tela não apaga</span></small></div>
+          <button class="switch" id="kaSw" role="switch" aria-checked="true" aria-label="Manter ativo"></button>
+        </div>
+      </div>
+      <button class="nav" id="openSet">⚙ Ajustes</button>
+    </aside>
+
+    <main>
+      <section id="v-timer">
+        <div class="head"><div><h1>Timer</h1><p class="sub">Terça, 20 de outubro</p></div></div>
+        <div class="timer-grid">
+          <div class="card dial">
+            <div class="ring"><div><div class="time">18:42</div><small>restantes de 50 min</small></div></div>
+            <div class="ctx"><b>Cliente Acme</b><span>Revisão do relatório mensal</span></div>
+            <div class="actions"><button class="btn danger">Cancelar</button><button class="btn primary">Parar e salvar</button></div>
+          </div>
+          <div class="card">
+            <div class="field"><label for="p">Projeto/Cliente</label>
+              <input id="p" value="Cliente Acme" autocomplete="off">
+              <div class="chips"><button class="chip">Cliente Acme</button><button class="chip">Interno</button><button class="chip">Beta Corp</button><button class="chip">Gerenciar…</button></div></div>
+            <div class="field"><label for="a">Atividade</label><input id="a" value="Revisão do relatório mensal"></div>
+            <div class="field"><label for="n">Notas (opcional)</label><textarea id="n" rows="2"></textarea></div>
+            <div class="field"><label>Modo</label>
+              <div class="seg" id="mode"><button aria-pressed="true">Timer</button><button aria-pressed="false">Cronômetro</button></div></div>
+            <div class="field" style="margin:0"><label for="m">Duração (min)</label><input id="m" value="50" inputmode="numeric" style="width:100px"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="v-log" hidden>
+        <div class="head"><div><h1>Worklog</h1><p class="sub">Histórico por dia</p></div>
+          <div style="display:flex;gap:8px"><button class="btn" id="selBtn">Selecionar</button><button class="btn">Exportar CSV</button></div></div>
+        <div class="log-grid" id="logGrid">
+          <div class="card days" id="days"></div>
+          <div class="card">
+            <div class="summary"><span class="big">6h 25min</span><span class="sub">hoje · 4 registros</span></div>
+            <div class="bar"><i style="flex:230;background:#ffffff"></i><i style="flex:95;background:#135000"></i><i style="flex:60;background:#68131b"></i></div>
+            <div class="legend"><span><i style="background:#ffffff"></i>Acme 3h 50</span><span><i style="background:#135000"></i>Interno 1h 35</span><span><i style="background:#68131b"></i>Beta Corp 1h 00</span></div>
+            <div>
+              <div class="row"><i class="stripe" style="background:#ffffff"></i><div><b>Revisão do relatório</b><span>Cliente Acme</span></div><div class="t">1h 30<small>09:02 – 10:32</small></div><button class="more" aria-label="Mais ações">⋯</button></div>
+              <div class="row"><i class="stripe" style="background:#135000"></i><div><b>Daily e planejamento</b><span>Interno</span></div><div class="t">0h 35<small>10:45 – 11:20</small></div><button class="more" aria-label="Mais ações">⋯</button></div>
+              <div class="row"><i class="stripe" style="background:#ffffff"></i><div><b>Ajustes no dashboard</b><span>Cliente Acme</span></div><div class="t">2h 20<small>13:00 – 15:20</small></div><button class="more" aria-label="Mais ações">⋯</button></div>
+              <div class="row"><i class="stripe" style="background:#68131b"></i><div><b>Reunião de alinhamento</b><span>Beta Corp</span></div><div class="t">1h 00<small>15:40 – 16:40</small></div><button class="more" aria-label="Mais ações">⋯</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="v-report" hidden>
+        <div class="head"><div><h1>Relatório</h1><p class="sub">Horas por dia</p></div>
+          <div class="seg"><button aria-pressed="false">Semana</button><button aria-pressed="true">Mês</button><button aria-pressed="false">Tudo</button></div></div>
+        <div class="kpis">
+          <div class="card"><b>112h 40</b><span>Total do mês</span></div>
+          <div class="card"><b>5h 22</b><span>Média por dia útil</span></div>
+          <div class="card"><b>Acme</b><span>Projeto com mais horas</span></div>
+        </div>
+        <div class="card"><div class="chart" id="chart"></div></div>
+      </section>
+
+      <div class="selbar" id="selbar"><span id="selCount">0 selecionados</span>
+        <button class="btn danger" id="delBtn">Excluir</button><button class="btn" id="cancelSel">Concluir</button></div>
+    </main>
+
+    <div class="sheet" role="dialog" aria-label="Ajustes">
+      <h1 style="font-size:18px;margin-bottom:10px">Ajustes</h1>
+      <div class="set"><div><b>Lembrete de hidratação</b><div class="sub" style="font-size:12px">Aviso enquanto o app estiver aberto</div></div><button class="switch" role="switch" aria-checked="true" data-sw></button></div>
+      <div class="set"><b>Intervalo (min)</b><input value="30" inputmode="numeric"></div>
+      <div class="actions" style="justify-content:flex-end"><button class="btn primary" id="closeSet">Concluído</button></div>
+    </div>
+  </div>
+</div>
+<p class="note">Mockup limitado ao que Tkinter puro consegue renderizar: cantos retos, cores sólidas, sem animação.</p>
+</div>
+
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+$$('.nav[data-v]').forEach(b=>b.onclick=()=>{
+  $$('.nav[data-v]').forEach(x=>x.setAttribute('aria-selected',x===b));
+  ['timer','log','report'].forEach(v=>$('#v-'+v).hidden=v!==b.dataset.v);
+  $('#selbar').style.visibility=b.dataset.v==='log'?'':'hidden';
+});
+$$('[role=switch]').forEach(s=>s.onclick=()=>{
+  s.setAttribute('aria-checked',s.getAttribute('aria-checked')!=='true');
+  const on=s.getAttribute('aria-checked')==='true';
+  if(s.id==='kaSw'){$('#ka').classList.toggle('on',on);$('#kaTxt').textContent=on?'Tela não apaga':'Desativado'}
+});
+$$('.seg').forEach(g=>g.onclick=e=>{const b=e.target.closest('button');if(b)[...g.children].forEach(x=>x.setAttribute('aria-pressed',x===b))});
+const win=$('#win');
+$('#openSet').onclick=()=>win.classList.add('open');
+$('#closeSet').onclick=()=>win.classList.remove('open');
+
+const days=[['20 out','Hoje','6h 25'],['19 out','Segunda','7h 40'],['16 out','Sexta','5h 10'],['15 out','Quinta','6h 55'],['14 out','Quarta','4h 30'],['13 out','Terça','7h 05']];
+const sel=new Set();let selecting=false,cur=0;
+function paint(){
+  $('#days').innerHTML=days.map((d,i)=>`<button class="day" data-i="${i}" ${i===cur?'aria-current="true"':''} aria-selected="${sel.has(i)}"><span class="check"></span><span class="d"><b>${d[0]}</b><span>${d[1]} · ${d[2]}</span></span></button>`).join('');
+  $('#logGrid').classList.toggle('selecting',selecting);
+  $('#selbar').classList.toggle('show',selecting);
+  $('#selCount').textContent=sel.size+(sel.size===1?' dia selecionado':' dias selecionados');
+  $('#delBtn').disabled=!sel.size;
+}
+$('#days').onclick=e=>{const b=e.target.closest('.day');if(!b)return;const i=+b.dataset.i;
+  if(selecting)sel.has(i)?sel.delete(i):sel.add(i);else cur=i;paint()};
+$('#selBtn').onclick=()=>{selecting=!selecting;sel.clear();$('#selBtn').textContent=selecting?'Cancelar':'Selecionar';paint()};
+$('#cancelSel').onclick=()=>{selecting=false;sel.clear();$('#selBtn').textContent='Selecionar';paint()};
+$('#delBtn').onclick=()=>{for(const i of [...sel].sort((a,b)=>b-a))days.splice(i,1);cur=0;$('#cancelSel').click()};
+$('#selbar').style.visibility='hidden';
+paint();
+
+const bars=[4.5,6.2,7.1,5.8,6.4,0,0,5.1,7.4,6.9,6.0,5.5];
+$('#chart').innerHTML=bars.map((h,i)=>`<div class="col ${i===9?'hi':''}"><span>${h||''}</span><div style="height:${h?h/8*100+'%':'2px'};${h?'':'opacity:.3'}"></div><span>${i+1}</span></div>`).join('');
+</script>
+</body>
+</html>
